@@ -48,6 +48,7 @@ public class MusicQueueController {
         String telefone = payload.get("telefone");
         String videoId = payload.get("videoId");
         String titulo = payload.get("titulo");
+        String thumbnailUrl = payload.get("thumbnailUrl");
         String nome = payload.get("nome");
 
         if (telefone == null || videoId == null || nome == null || titulo == null) {
@@ -62,7 +63,7 @@ public class MusicQueueController {
             ipUsuario = ipUsuario.split(",")[0].trim();
         }
         
-        int position = musicQueueService.addSong(telefone, videoId, titulo, nome, ipUsuario);
+        int position = musicQueueService.addSong(telefone, videoId, titulo, thumbnailUrl, nome, ipUsuario);
         
         if (position == -2) { // -2 significa que o utilizador já tem música
             return ResponseEntity.status(HttpStatus.CONFLICT).body("Utilizador já tem uma música na fila.");

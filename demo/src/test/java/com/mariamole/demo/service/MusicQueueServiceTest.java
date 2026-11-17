@@ -89,4 +89,30 @@ class MusicQueueServiceTest {
         assertEquals(1, resultado.size());
         assertEquals("Believer", resultado.get(0).get("titulo"));
     }
+
+    @Test
+    void deveIncluirThumbnailUrlNasSugestoesLocais() {
+        LocalDateTime agora = LocalDateTime.now();
+
+        HistoricoMusica historico = new HistoricoMusica("Ana", "111", "v1", "Believer", agora.minusDays(1));
+        historico.setThumbnailUrl("https://i.ytimg.com/vi/v1/hqdefault.jpg");
+
+        when(historicoRepository.findByHorarioCadastroBetweenOrderByHorarioCadastroDesc(any(), any()))
+            .thenReturn(List.of(historico));
+
+        List<Map<String, Object>> resultado = service.sugerirMusicasPorTexto("bel");
+
+        assertFalse(resultado.isEmpty());
+        assertEquals("https://i.ytimg.com/vi/v1/hqdefault.jpg", resultado.get(0).get("thumbnailUrl"));
+    }
+
+    @Test
+    void deveLimparMensagemDeCancelamentoQuandoUsuarioAdicionaNovaMusica() {
+        service.addSong("111", "v1", "Música antiga", "https://img.example.com/antiga.jpg", "Ana", "127.0.0.1");
+        service.cancelarMusica("111", "Música removida pela administração");
+
+        service.addSong("111", "v2", "Nova música", "https://img.example.com/novo.jpg", "Ana", "127.0.0.1");
+
+        assertEquals(null, service.checarMensagemCancelamento("111"));
+    }
 }

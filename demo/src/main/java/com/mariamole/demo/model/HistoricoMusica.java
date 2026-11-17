@@ -21,6 +21,7 @@ public class HistoricoMusica {
     private String telefoneUsuario;
     private String videoId;
     private String titulo;
+    private String thumbnailUrl;
     private String motivoCancelamento;
     private String ipUsuario;
 
@@ -28,10 +29,15 @@ public class HistoricoMusica {
     private LocalDateTime horarioExibicao; 
 
     public HistoricoMusica(String nomeUsuario, String telefoneUsuario, String videoId, String titulo, LocalDateTime horarioCadastro) {
+        this(nomeUsuario, telefoneUsuario, videoId, titulo, null, horarioCadastro);
+    }
+
+    public HistoricoMusica(String nomeUsuario, String telefoneUsuario, String videoId, String titulo, String thumbnailUrl, LocalDateTime horarioCadastro) {
         this.nomeUsuario = nomeUsuario;
         this.telefoneUsuario = telefoneUsuario;
         this.videoId = videoId;
         this.titulo = titulo;
+        this.thumbnailUrl = thumbnailUrl;
         this.horarioCadastro = horarioCadastro;
     }
 }

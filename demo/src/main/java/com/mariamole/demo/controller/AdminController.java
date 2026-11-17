@@ -70,8 +70,8 @@ public class AdminController {
     @GetMapping("/log/dia")
     public ResponseEntity<List<HistoricoMusica>> getLogDoDia() {
         LocalDateTime fim = LocalDateTime.now();
-        LocalDateTime inicio = fim.minusHours(4);
-       List<HistoricoMusica> log = historicoRepository.findByHorarioCadastroBetweenOrderByHorarioCadastroDesc(inicio, fim);
+        LocalDateTime inicio = fim.minusDays(15);
+        List<HistoricoMusica> log = historicoRepository.findByHorarioCadastroBetweenOrderByHorarioCadastroDesc(inicio, fim);
 
         return ResponseEntity.ok(log);
     }
@@ -138,6 +138,7 @@ public class AdminController {
 
         String videoId = payload.get("videoId");
         String titulo = payload.get("titulo");
+        String thumbnailUrl = payload.get("thumbnailUrl");
         String nome = payload.get("nome");
 
         if (nome == null || videoId == null || titulo == null) {
@@ -146,10 +147,10 @@ public class AdminController {
 
         String telefoneAdmin = "admin-" + nome;
 
-        MusicaFila novaMusica = new MusicaFila(videoId, titulo, nome, telefoneAdmin);
+        MusicaFila novaMusica = new MusicaFila(videoId, titulo, thumbnailUrl, nome, telefoneAdmin);
 
         try {
-            HistoricoMusica historico = new HistoricoMusica(nome, telefoneAdmin, videoId, titulo, LocalDateTime.now());
+            HistoricoMusica historico = new HistoricoMusica(nome, telefoneAdmin, videoId, titulo, thumbnailUrl, LocalDateTime.now());
             historicoRepository.save(historico);
         } catch (Exception e) {
             System.err.println("Falha ao salvar no histórico (Admin Add): " + e.getMessage());

@@ -36,11 +36,6 @@ public class SearchController {
             return ResponseEntity.badRequest().body("O parâmetro 'q' da query não pode estar vazio.");
         }
 
-        List<Map<String, Object>> sugestoesLocais = musicQueueService.sugerirMusicasPorTexto(query);
-        if (!sugestoesLocais.isEmpty()) {
-            return ResponseEntity.ok(sugestoesLocais);
-        }
-
         try {
             SearchListResponse response = youTubeService.search(query);
             return ResponseEntity.ok(response);

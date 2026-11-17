@@ -17,10 +17,10 @@ public class DatabaseCleanupService {
   
     @Scheduled(cron = "0 0 10 * * ?")
     public void deleteOldMusicHistory() {
-        LocalDateTime cutoff = LocalDateTime.now().minusDays(10);
-        
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(30);
+
         System.out.println("SCHEDULER: A apagar histórico de músicas anterior a " + cutoff);
-        
+
         try {
             historicoRepository.deleteByHorarioCadastroBefore(cutoff);
             System.out.println("SCHEDULER: Limpeza concluída.");

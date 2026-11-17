@@ -43,6 +43,12 @@ public class MusicQueueService {
   }
 
   public int addSong(String telefone, String videoId, String titulo, String nome, String ipUsuario) {
+    return addSong(telefone, videoId, titulo, null, nome, ipUsuario);
+  }
+
+  public int addSong(String telefone, String videoId, String titulo, String thumbnailUrl, String nome, String ipUsuario) {
+    mensagensCancelamento.remove(telefone);
+
     boolean jaTemMusica = songQueue
       .stream()
       .anyMatch(m -> m.getTelefoneUsuario().equals(telefone) && !m.isJaTocou());
@@ -51,7 +57,7 @@ public class MusicQueueService {
     }
 
     boolean wasQueueEmpty = songQueue.isEmpty();
-    MusicaFila novaMusica = new MusicaFila(videoId, titulo, nome, telefone);
+    MusicaFila novaMusica = new MusicaFila(videoId, titulo, thumbnailUrl, nome, telefone);
     songQueue.add(novaMusica);
 
     if (wasQueueEmpty) {
@@ -64,6 +70,7 @@ public class MusicQueueService {
         telefone,
         videoId,
         titulo,
+        thumbnailUrl,
         LocalDateTime.now()
       );
       
@@ -192,6 +199,7 @@ public class MusicQueueService {
       MusicaFila musica = musicaPendente.get();
       
       songQueue.remove(musica);
+      mensagensCancelamento.remove(userId);
 
       try {
         Optional<HistoricoMusica> optHistorico = historicoRepository.findFirstByVideoIdAndTelefoneUsuarioAndHorarioExibicaoIsNullOrderByHorarioCadastroDesc(
@@ -313,6 +321,7 @@ public class MusicQueueService {
           .orElse(null);
 
         item.put("videoId", primeiroRegistro != null ? primeiroRegistro.getVideoId() : "");
+        item.put("thumbnailUrl", primeiroRegistro != null ? primeiroRegistro.getThumbnailUrl() : "");
         return item;
       })
       .sorted((a, b) -> Integer.compare((Integer) b.get("totalPedidos"), (Integer) a.get("totalPedidos")))
@@ -345,6 +354,7 @@ public class MusicQueueService {
           Map<String, Object> sugestao = new LinkedHashMap<>();
           sugestao.put("titulo", titulo);
           sugestao.put("videoId", item.getVideoId());
+          sugestao.put("thumbnailUrl", item.getThumbnailUrl());
           sugestao.put("score", score);
           sugestoesUnicas.put(chaveTitulo, sugestao);
         }

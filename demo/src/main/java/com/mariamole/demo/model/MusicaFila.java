@@ -5,13 +5,19 @@ public class MusicaFila {
     
     private String videoId;
     private String titulo; 
+    private String thumbnailUrl;
     private String nomeUsuario; 
     private String telefoneusuario; 
     private boolean jaTocou;
 
     public MusicaFila(String videoId, String titulo, String nomeUsuario, String telefoneusuario) {
+        this(videoId, titulo, null, nomeUsuario, telefoneusuario);
+    }
+
+    public MusicaFila(String videoId, String titulo, String thumbnailUrl, String nomeUsuario, String telefoneusuario) {
         this.videoId = videoId;
         this.titulo = titulo;
+        this.thumbnailUrl = thumbnailUrl;
         this.nomeUsuario = nomeUsuario;
         this.telefoneusuario = telefoneusuario;
         this.jaTocou = false;
@@ -31,6 +37,14 @@ public class MusicaFila {
 
     public String getTitulo() {
         return titulo;
+    }
+
+    public String getThumbnailUrl() {
+        return thumbnailUrl;
+    }
+
+    public void setThumbnailUrl(String thumbnailUrl) {
+        this.thumbnailUrl = thumbnailUrl;
     }
     
     public boolean isJaTocou() {
