@@ -14,11 +14,15 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
 public class MusicQueueService {
+
+  private static final Logger log = LoggerFactory.getLogger(MusicQueueService.class);
 
   // Fila em memória e as dependências
   private final List<MusicaFila> songQueue = new CopyOnWriteArrayList<>();
@@ -53,12 +57,16 @@ public class MusicQueueService {
       .stream()
       .anyMatch(m -> m.getTelefoneUsuario().equals(telefone) && !m.isJaTocou());
     if (jaTemMusica) {
+      log.warn("QUEUE_ACTION action=ADD result=DUPLICATE userId={} queueSize={} position=-1", maskUserId(telefone), getQueueSize());
       return -2; 
     }
 
     boolean wasQueueEmpty = songQueue.isEmpty();
     MusicaFila novaMusica = new MusicaFila(videoId, titulo, thumbnailUrl, nome, telefone);
     songQueue.add(novaMusica);
+    int position = getPosicaoPorTelefone(telefone);
+    log.info("QUEUE_ACTION action=ADD result=SUCCESS userId={} userName={} videoId={} title={} position={} queueSize={}",
+      maskUserId(telefone), nome, videoId, titulo, position, getQueueSize());
 
     if (wasQueueEmpty) {
       playerStateService.pause();
@@ -81,7 +89,16 @@ public class MusicQueueService {
       System.err.println("Falha ao salvar no histórico: " + e.getMessage());
     }
 
+    log.info("Música adicionada à fila: {} - Usuário: {}", titulo, telefone);
     return getPosicaoPorTelefone(telefone);
+  }
+
+  private String maskUserId(String userId) {
+    if (userId == null || userId.isEmpty()) {
+      return "-";
+    }
+    int visible = Math.min(4, userId.length());
+    return "*".repeat(Math.max(0, userId.length() - visible)) + userId.substring(userId.length() - visible);
   }
 
   public boolean cancelarMusica(String telefone, String mensagemAdmin) {
@@ -92,6 +109,7 @@ public class MusicQueueService {
 
     if (musicaCancelada.isPresent()) {
       MusicaFila musica = musicaCancelada.get();
+      int previousPosition = getPosicaoPorTelefone(telefone);
       songQueue.remove(musica);
 
       String motivoSalvar = (
@@ -99,6 +117,9 @@ public class MusicQueueService {
         )
         ? mensagemAdmin
         : "Sem justificação";
+
+      log.info("QUEUE_ACTION action=CANCEL result=SUCCESS source=ADMIN userId={} userName={} videoId={} title={} previousPosition={} queueSize={}",
+        maskUserId(telefone), musica.getNomeUsuario(), musica.getVideoId(), musica.getTitulo(), previousPosition, getQueueSize());
 
       LocalDateTime dataBaseParaDesbloqueio = LocalDateTime.now();
 
@@ -134,6 +155,7 @@ public class MusicQueueService {
         new CancelamentoInfo(motivoSalvar, dataBaseParaDesbloqueio)
       );
 
+      log.info("Música cancelada: {} - Usuário: {} - Motivo: {}", musica.getTitulo(), telefone, motivoSalvar);
       return true;
     }
 
@@ -180,6 +202,7 @@ public class MusicQueueService {
 
     if (removed) {
       playerStateService.pause(); // Pausa o player para aguardar o admin
+      log.info("Música concluída: {} - VideoId: {}", completedSong.get().getTitulo(), videoId);
       return true;
     }
     return false;
@@ -197,9 +220,12 @@ public class MusicQueueService {
 
     if (musicaPendente.isPresent()) {
       MusicaFila musica = musicaPendente.get();
-      
+      int previousPosition = getPosicaoPorTelefone(userId);
       songQueue.remove(musica);
       mensagensCancelamento.remove(userId);
+
+      log.info("QUEUE_ACTION action=LOGOUT result=SUCCESS userId={} userName={} videoId={} title={} previousPosition={} queueSize={}",
+        maskUserId(userId), musica.getNomeUsuario(), musica.getVideoId(), musica.getTitulo(), previousPosition, getQueueSize());
 
       try {
         Optional<HistoricoMusica> optHistorico = historicoRepository.findFirstByVideoIdAndTelefoneUsuarioAndHorarioExibicaoIsNullOrderByHorarioCadastroDesc(
@@ -211,18 +237,17 @@ public class MusicQueueService {
           HistoricoMusica historico = optHistorico.get();
           historico.setMotivoCancelamento("Usuário saiu da fila (Logout)");
           historicoRepository.save(historico);
-          
-          System.out.println(
-            "LOGOUT: Música " + musica.getTitulo() + " do utilizador " + userId + " removida."
-          );
         }
       } catch (Exception e) {
-        System.err.println("Falha ao registar logout no histórico: " + e.getMessage());
+        log.error("QUEUE_ACTION action=LOGOUT result=HISTORY_ERROR userId={} error={}",
+          maskUserId(userId), e.getMessage(), e);
       }
 
       return true;
     }
 
+    log.warn("QUEUE_ACTION action=LOGOUT result=NOT_FOUND userId={} queueSize={}",
+      maskUserId(userId), getQueueSize());
     return false;
   }
 
@@ -241,17 +266,22 @@ public class MusicQueueService {
       this.errorVideoUrl = null;
       this.errorMessage = null;
       this.errorUserName = null;
-      playerStateService.skip(); // Envia o comando de skip para o player
+      playerStateService.skip();
+      log.info("QUEUE_ACTION action=SKIP result=SUCCESS source=ADMIN userId={} userName={} videoId={} title={} previousPosition=0 queueSize={}",
+        maskUserId(musicaParaPular.getTelefoneUsuario()), musicaParaPular.getNomeUsuario(),
+        musicaParaPular.getVideoId(), musicaParaPular.getTitulo(), getQueueSize());
       return true;
     }
+
+    log.warn("QUEUE_ACTION action=SKIP result=NOT_FOUND source=ADMIN");
     return false;
   }
 
   public void adicionarMusicaComoAdmin(MusicaFila musica) {
     songQueue.add(musica);
-    System.out.println(
-      "ADMIN: Adicionou à fila (override): " + musica.getTitulo()
-    );
+    log.info("QUEUE_ACTION action=ADD result=SUCCESS source=ADMIN userId={} userName={} videoId={} title={} position={} queueSize={}",
+      maskUserId(musica.getTelefoneUsuario()), musica.getNomeUsuario(), musica.getVideoId(),
+      musica.getTitulo(), getPosicaoPorTelefone(musica.getTelefoneUsuario()), getQueueSize());
   }
 
   public List<MusicaFila> getSnapshotDaFila() {
@@ -270,10 +300,10 @@ public class MusicQueueService {
 
     for (int i = 0; i < filaPorTocar.size(); i++) {
       if (filaPorTocar.get(i).getTelefoneUsuario().equals(telefone)) {
-        return i; // 0 = tocando agora, 1 = próximo, etc.
+        return i;
       }
     }
-    return -1; // Não está na fila
+    return -1;
   }
 
   private void atualizarHorarioExibicao(MusicaFila musica) {
@@ -289,9 +319,8 @@ public class MusicQueueService {
         historicoRepository.save(historico);
       }
     } catch (Exception e) {
-      System.err.println(
-        "Falha ao atualizar horário de exibição: " + e.getMessage()
-      );
+      log.error("QUEUE_ACTION action=DISPLAY_TIME result=HISTORY_ERROR videoId={} userId={} error={}",
+        musica.getVideoId(), maskUserId(musica.getTelefoneUsuario()), e.getMessage(), e);
     }
   }
 
@@ -395,7 +424,6 @@ public class MusicQueueService {
     if (value == null) {
       return "";
     }
-
     String normalized = Normalizer.normalize(value, Normalizer.Form.NFD);
     normalized = normalized.replaceAll("\\p{M}", "");
     normalized = normalized.toLowerCase();
@@ -409,19 +437,13 @@ public class MusicQueueService {
     return songQueue.size();
   }
 
-  public void reportVideoError(
-    String videoId,
-    String url,
-    String message,
-    String userName
-  ) {
+  public void reportVideoError(String videoId, String url, String message, String userName) {
     this.errorVideoId = videoId;
     this.errorVideoUrl = url;
     this.errorMessage = message;
     this.errorUserName = userName;
-    System.out.println(
-      "ERRO REPORTADO PELO PLAYER: " + message + " (User: " + userName + ")"
-    );
+    log.warn("QUEUE_ACTION action=VIDEO_ERROR result=REPORTED videoId={} userName={} message={}",
+      videoId, userName, message);
   }
 
   public Map<String, String> getErrorStatus() {
