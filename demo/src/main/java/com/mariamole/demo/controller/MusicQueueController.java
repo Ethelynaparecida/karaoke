@@ -192,4 +192,41 @@ public class MusicQueueController {
             return ResponseEntity.ok().body(Map.of("message", "Erro limpo, mas não havia música para pular."));
         }
     }
+
+    @PostMapping("/replace")
+    public ResponseEntity<?> replaceSong(@RequestBody Map<String, String> payload, HttpServletRequest request) {
+        String telefone = payload.get("telefone");
+        String videoId = payload.get("videoId");
+        String titulo = payload.get("titulo");
+        String thumbnailUrl = payload.get("thumbnailUrl");
+        String nome = payload.get("nome");
+
+        if (telefone == null || videoId == null || nome == null || titulo == null) {
+            return ResponseEntity.badRequest().body("Dados incompletos.");
+        }
+
+        String ipUsuario = request.getHeader("X-Forwarded-For");
+        if (ipUsuario == null || ipUsuario.isEmpty() || "unknown".equalsIgnoreCase(ipUsuario)) {
+            ipUsuario = request.getRemoteAddr();
+        }
+
+        int position = musicQueueService.replaceSong(
+            telefone, videoId, titulo, thumbnailUrl, nome, ipUsuario
+        );
+
+        if (position >= 2) {
+            return ResponseEntity.ok(Map.of(
+                "message", "Música trocada mantendo a posição na fila.",
+                "position", position
+            ));
+        }
+
+        if (position >= 0) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(
+                "A música não pode ser trocada quando está entre as próximas posições."
+            );
+        }
+
+        return ResponseEntity.notFound().build();
+    }
 }

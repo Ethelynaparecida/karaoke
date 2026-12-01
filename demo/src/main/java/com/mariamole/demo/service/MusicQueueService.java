@@ -1,8 +1,11 @@
 package com.mariamole.demo.service;
 
+import com.mariamole.demo.model.FilaMusica;
 import com.mariamole.demo.model.HistoricoMusica;
 import com.mariamole.demo.model.MusicaFila;
+import com.mariamole.demo.repository.FilaMusicaRepository;
 import com.mariamole.demo.repository.HistoricoMusicaRepository;
+import jakarta.annotation.PostConstruct;
 import java.text.Normalizer;
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -27,6 +30,7 @@ public class MusicQueueService {
   // Fila em memória e as dependências
   private final List<MusicaFila> songQueue = new CopyOnWriteArrayList<>();
   private final HistoricoMusicaRepository historicoRepository;
+  private final FilaMusicaRepository filaMusicaRepository;
   private final PlayerStateService playerStateService;
   
   // AQUI ESTAVA O ERRO: Agora está Map<String, CancelamentoInfo> corretamente
@@ -40,10 +44,32 @@ public class MusicQueueService {
   @Autowired
   public MusicQueueService(
     HistoricoMusicaRepository historicoRepository,
+    FilaMusicaRepository filaMusicaRepository,
     PlayerStateService playerStateService
   ) {
     this.historicoRepository = historicoRepository;
+    this.filaMusicaRepository = filaMusicaRepository;
     this.playerStateService = playerStateService;
+  }
+
+  @PostConstruct
+  public void init() {
+    // Carregar fila da base de dados ao iniciar o serviço
+    List<FilaMusica> filasCarregadas = filaMusicaRepository.findAllByOrderByPosicaoAsc();
+    songQueue.clear();
+
+    for (FilaMusica fila : filasCarregadas) {
+      MusicaFila musicaFila = new MusicaFila(
+        fila.getVideoId(),
+        fila.getTitulo(),
+        fila.getThumbnailUrl(),
+        fila.getNomeUsuario(),
+        fila.getTelefoneUsuario()
+      );
+      musicaFila.setJaTocou(fila.isJaTocou());
+      songQueue.add(musicaFila);
+    }
+    log.info("Fila de músicas carregada da base de dados. Total de músicas na fila: {}", songQueue.size());
   }
 
   public int addSong(String telefone, String videoId, String titulo, String nome, String ipUsuario) {
@@ -64,6 +90,7 @@ public class MusicQueueService {
     boolean wasQueueEmpty = songQueue.isEmpty();
     MusicaFila novaMusica = new MusicaFila(videoId, titulo, thumbnailUrl, nome, telefone);
     songQueue.add(novaMusica);
+    persistirFila();
     int position = getPosicaoPorTelefone(telefone);
     log.info("QUEUE_ACTION action=ADD result=SUCCESS userId={} userName={} videoId={} title={} position={} queueSize={}",
       maskUserId(telefone), nome, videoId, titulo, position, getQueueSize());
@@ -203,6 +230,7 @@ public class MusicQueueService {
     if (removed) {
       playerStateService.pause(); // Pausa o player para aguardar o admin
       log.info("Música concluída: {} - VideoId: {}", completedSong.get().getTitulo(), videoId);
+      persistirFila();
       return true;
     }
     return false;
@@ -243,6 +271,8 @@ public class MusicQueueService {
           maskUserId(userId), e.getMessage(), e);
       }
 
+      persistirFila();
+
       return true;
     }
 
@@ -261,7 +291,7 @@ public class MusicQueueService {
       MusicaFila musicaParaPular = musicaParaPularOpt.get();
       musicaParaPular.setJaTocou(true);
       songQueue.remove(musicaParaPular);
-      atualizarHorarioExibicao(musicaParaPular);
+      persistirFila();
       this.errorVideoId = null;
       this.errorVideoUrl = null;
       this.errorMessage = null;
@@ -279,6 +309,7 @@ public class MusicQueueService {
 
   public void adicionarMusicaComoAdmin(MusicaFila musica) {
     songQueue.add(musica);
+    persistirFila();
     log.info("QUEUE_ACTION action=ADD result=SUCCESS source=ADMIN userId={} userName={} videoId={} title={} position={} queueSize={}",
       maskUserId(musica.getTelefoneUsuario()), musica.getNomeUsuario(), musica.getVideoId(),
       musica.getTitulo(), getPosicaoPorTelefone(musica.getTelefoneUsuario()), getQueueSize());
@@ -464,6 +495,88 @@ public class MusicQueueService {
     this.errorUserName = null;
 
     return skipped;
+  }
+
+  public int replaceSong(String telefone, String videoId, String titulo, String thumbnailUrl, String nome, String ipUsuario) {
+    if (telefone == null || telefone.isBlank() || videoId == null || videoId.isBlank()) {
+      return -1;
+    }
+
+    int originalPosition = getPosicaoPorTelefone(telefone);
+    if (originalPosition < 2) {
+      log.warn("QUEUE_ACTION action=REPLACE result=NOT_ALLOWED userId={} previousPosition={} videoId={} title={}", maskUserId(telefone), originalPosition, videoId, titulo);
+      return originalPosition;
+    }
+
+    for (int i = 0; i < songQueue.size(); i++) {
+      MusicaFila antiga = songQueue.get(i);
+      if (!antiga.isJaTocou() && telefone.equals(antiga.getTelefoneUsuario())) {
+        try {
+          Optional<HistoricoMusica> historicoAntigo = historicoRepository.findFirstByVideoIdAndTelefoneUsuarioAndHorarioExibicaoIsNullOrderByHorarioCadastroDesc(
+            antiga.getVideoId(), telefone
+          );
+          if (historicoAntigo.isPresent()) {
+            HistoricoMusica registro = historicoAntigo.get();
+            registro.setMotivoCancelamento("Usuário trocou a música");
+            historicoRepository.save(registro);
+          }
+        } catch (Exception e) {
+          log.error("QUEUE_ACTION action=REPLACE result=OLD_HISTORY_ERROR userId={} error={}", maskUserId(telefone), e.getMessage(), e);
+        }
+
+        MusicaFila nova = new MusicaFila(videoId, titulo, thumbnailUrl, nome, telefone);
+        songQueue.set(i, nova);
+        persistirFila();
+
+        try {
+          HistoricoMusica historicoNovo = new HistoricoMusica(
+            nome, telefone, videoId, titulo, thumbnailUrl, LocalDateTime.now()
+          );
+          historicoNovo.setIpUsuario(ipUsuario);
+          historicoRepository.save(historicoNovo);
+        } catch (Exception e) {
+          log.error("QUEUE_ACTION action=REPLACE result=NEW_HISTORY_ERROR userId={} error={}", maskUserId(telefone), e.getMessage(), e);
+        }
+
+        log.info("QUEUE_ACTION action=REPLACE result=SUCCESS userId={} userName={} oldVideoId={} oldTitle={} newVideoId={} newTitle={} position={} queueSize={}",
+          maskUserId(telefone), nome, antiga.getVideoId(), antiga.getTitulo(), videoId, titulo,
+          originalPosition, getQueueSize());
+        return originalPosition;
+      }
+    }
+
+    log.warn("QUEUE_ACTION action=REPLACE result=NOT_FOUND userId={} queueSize={}", maskUserId(telefone), getQueueSize());
+    return -1;
+  }
+
+  private synchronized void persistirFila() {
+    try {
+      filaMusicaRepository.deleteAll();
+
+      int posicao = 0;
+      for (MusicaFila musica : songQueue) {
+        if (musica.isJaTocou()) {
+          continue;
+        }
+
+        FilaMusica fila = new FilaMusica(
+          posicao++,
+          musica.getTelefoneUsuario(),
+          musica.getNomeUsuario(),
+          musica.getVideoId(),
+          musica.getTitulo(),
+          musica.getThumbnailUrl(),
+          false,
+          LocalDateTime.now()
+        );
+        filaMusicaRepository.save(fila);
+      }
+
+      log.info("QUEUE_PERSISTENCE action=SYNC result=SUCCESS queueSize={} ", getQueueSize());
+    } catch (Exception e) {
+      log.error("QUEUE_PERSISTENCE action=SYNC result=ERROR queueSize={} error={}",
+        getQueueSize(), e.getMessage(), e);
+    }
   }
 
   private static class CancelamentoInfo {

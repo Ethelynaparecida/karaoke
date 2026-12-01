@@ -16,7 +16,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.mariamole.demo.model.HistoricoMusica;
+import com.mariamole.demo.model.FilaMusica;
 import com.mariamole.demo.repository.HistoricoMusicaRepository;
+import com.mariamole.demo.repository.FilaMusicaRepository;
 
 @ExtendWith(MockitoExtension.class)
 class MusicQueueServiceTest {
@@ -25,13 +27,17 @@ class MusicQueueServiceTest {
     private HistoricoMusicaRepository historicoRepository;
 
     @Mock
+    private FilaMusicaRepository filaMusicaRepository;
+
+    @Mock
     private PlayerStateService playerStateService;
 
     private MusicQueueService service;
 
     @BeforeEach
     void setUp() {
-        service = new MusicQueueService(historicoRepository, playerStateService);
+        org.mockito.Mockito.lenient().when(filaMusicaRepository.findAllByOrderByPosicaoAsc()).thenReturn(List.of());
+        service = new MusicQueueService(historicoRepository, filaMusicaRepository, playerStateService);
     }
 
     @Test
@@ -114,5 +120,68 @@ class MusicQueueServiceTest {
         service.addSong("111", "v2", "Nova música", "https://img.example.com/novo.jpg", "Ana", "127.0.0.1");
 
         assertEquals(null, service.checarMensagemCancelamento("111"));
+    }
+
+    @Test
+    void deveTrocarMusicaAntigaPorMusicaNovaMantendoAPosição() {
+        service.addSong("111", "v1", "Música já na fila", "https://img.example.com/antiga.jpg", "Ana", "127.0.0.1");
+        service.addSong("222", "v2", "Segunda música", "https://img.example.com/v2.jpg", "Bia", "127.0.0.1");
+        service.addSong("333", "v3", "Terceira música", "https://img.example.com/v3.jpg", "Carlos", "127.0.0.1");
+
+        String musicaAntiga = service.getSnapshotDaFila().get(2).getTitulo();
+        String videoAntigo = service.getSnapshotDaFila().get(2).getVideoId();
+        int tamanhoAntes = service.getQueueSize();
+        int posicaoAntes = service.getPosicaoPorTelefone("333");
+
+        int posicaoDepois = service.replaceSong(
+            "333",
+            "v-nova",
+            "Música nova selecionada",
+            "https://img.example.com/nova.jpg",
+            "Carlos",
+            "127.0.0.1"
+        );
+
+        assertEquals("Terceira música", musicaAntiga);
+        assertEquals("v3", videoAntigo);
+        assertEquals(posicaoAntes, posicaoDepois);
+        assertEquals(2, posicaoDepois);
+        assertEquals(tamanhoAntes, service.getQueueSize());
+        assertEquals("Música nova selecionada", service.getSnapshotDaFila().get(2).getTitulo());
+        assertEquals("v-nova", service.getSnapshotDaFila().get(2).getVideoId());
+        assertEquals("Carlos", service.getSnapshotDaFila().get(2).getNomeUsuario());
+    }
+
+    @Test
+    void naoDevePermitirTrocaQuandoUsuarioEstaEntreAsProximasPosicoes() {
+        service.addSong("111", "v1", "Primeira", "Ana", "127.0.0.1");
+        service.addSong("222", "v2", "Segunda", "Bia", "127.0.0.1");
+
+        int resultado = service.replaceSong(
+            "222", "v4", "Nova música", null,
+            "Bia", "127.0.0.1"
+        );
+
+        assertEquals(1, resultado);
+        assertEquals("Segunda", service.getSnapshotDaFila().get(1).getTitulo());
+    }
+
+    @Test
+    void deveRestaurarFilaPersistidaNaInicializacao() {
+        FilaMusica persistida = new FilaMusica(
+            0, "333", "Carlos", "v3", "Música restaurada",
+            "https://img.example.com/v3.jpg", false, LocalDateTime.now()
+        );
+
+        when(filaMusicaRepository.findAllByOrderByPosicaoAsc()).thenReturn(List.of(persistida));
+
+        MusicQueueService restaurado = new MusicQueueService(
+            historicoRepository, filaMusicaRepository, playerStateService
+        );
+        restaurado.init();
+
+        assertEquals(1, restaurado.getQueueSize());
+        assertEquals("Música restaurada", restaurado.getSnapshotDaFila().get(0).getTitulo());
+        assertEquals(0, restaurado.getPosicaoPorTelefone("333"));
     }
 }
