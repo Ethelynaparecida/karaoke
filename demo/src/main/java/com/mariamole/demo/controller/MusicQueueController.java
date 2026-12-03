@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.mariamole.demo.model.MusicaFila;
 import com.mariamole.demo.service.MusicQueueService;
 import com.mariamole.demo.service.PlayerStateService;
+import com.mariamole.demo.service.YouTubeService;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -29,12 +30,15 @@ public class MusicQueueController {
 
     private final MusicQueueService musicQueueService;
     private final PlayerStateService playerStateService; // Injetado para verificação de bloqueio
+    private final YouTubeService youTubeService;
 
     @Autowired
     public MusicQueueController(MusicQueueService musicQueueService, 
-                                PlayerStateService playerStateService) {
+                                PlayerStateService playerStateService,
+                                YouTubeService youTubeService) {
         this.musicQueueService = musicQueueService;
         this.playerStateService = playerStateService;
+        this.youTubeService = youTubeService;
     }
 
     
@@ -61,6 +65,17 @@ public class MusicQueueController {
         }
         if (ipUsuario != null && ipUsuario.contains(",")) {
             ipUsuario = ipUsuario.split(",")[0].trim();
+        }
+        
+        try {
+            if (!youTubeService.isVideoAvailable(videoId)) {
+                musicQueueService.marcarVideoIndisponivel(videoId);
+                return ResponseEntity.status(HttpStatus.GONE)
+                    .body("Este vídeo foi removido ou não está disponível no YouTube.");
+            }
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body("Não foi possível validar o vídeo no YouTube.");
         }
         
         int position = musicQueueService.addSong(telefone, videoId, titulo, thumbnailUrl, nome, ipUsuario);
@@ -208,6 +223,17 @@ public class MusicQueueController {
         String ipUsuario = request.getHeader("X-Forwarded-For");
         if (ipUsuario == null || ipUsuario.isEmpty() || "unknown".equalsIgnoreCase(ipUsuario)) {
             ipUsuario = request.getRemoteAddr();
+        }
+
+        try {
+            if (!youTubeService.isVideoAvailable(videoId)) {
+                musicQueueService.marcarVideoIndisponivel(videoId);
+                return ResponseEntity.status(HttpStatus.GONE)
+                    .body("Este vídeo foi removido ou não está disponível no YouTube.");
+            }
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body("Não foi possível validar o vídeo no YouTube.");
         }
 
         int position = musicQueueService.replaceSong(

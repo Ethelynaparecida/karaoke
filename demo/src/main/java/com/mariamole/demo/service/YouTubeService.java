@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -31,6 +32,8 @@ import jakarta.annotation.PostConstruct;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import com.mariamole.demo.repository.HistoricoMusicaRepository;
 
 @Service
 public class YouTubeService {
@@ -50,6 +53,8 @@ public class YouTubeService {
   private static final int SEARCH_CACHE_MAX_ENTRIES = 300;
 
   private final Map<String, CachedSearch> searchCache = new LinkedHashMap<>(SEARCH_CACHE_MAX_ENTRIES, 0.75f, true);
+
+  private final HistoricoMusicaRepository historicoMusicaRepository;
 
   private static class CachedSearch {
     private final List<SearchResult> items;
@@ -92,12 +97,18 @@ public class YouTubeService {
         .build();
   }
 
+  @Autowired
+  public YouTubeService(HistoricoMusicaRepository historicoMusicaRepository) {
+    this.historicoMusicaRepository = historicoMusicaRepository;
+  }
+
   public SearchListResponse search(String query) throws IOException {
     String normalizedCacheKey = normalizeSearchText(query);
     SearchListResponse cachedResponse = getCachedSearch(normalizedCacheKey);
     if (cachedResponse != null) {
-      log.info("YOUTUBE_SEARCH action=CACHE_HIT query={} cacheEntries={} ",
-        query, searchCache.size());
+      cachedResponse.setItems(filterAvailableSearchResults(cachedResponse.getItems()));
+      log.info("YOUTUBE_SEARCH action=CACHE_HIT query={} cacheEntries={} availableCount={}",
+        query, searchCache.size(), cachedResponse.getItems() == null ? 0 : cachedResponse.getItems().size());
       return cachedResponse;
     }
 
@@ -124,6 +135,7 @@ public class YouTubeService {
       SearchListResponse response = searchRequest.execute();
 
       response.setItems(rankSearchResults(response.getItems(), query));
+      response.setItems(filterAvailableSearchResults(response.getItems()));
       int resultCount = response.getItems() == null ? 0 : response.getItems().size();
       quotaUsedToday.addAndGet(100);
 
@@ -151,6 +163,7 @@ public class YouTubeService {
 
           SearchListResponse fallbackResponse = fallbackRequest.execute();
           fallbackResponse.setItems(rankSearchResults(fallbackResponse.getItems(), fallbackQuery));
+          fallbackResponse.setItems(filterAvailableSearchResults(fallbackResponse.getItems()));
           int fallbackCount = fallbackResponse.getItems() == null ? 0 : fallbackResponse.getItems().size();
           quotaUsedToday.addAndGet(100);
 
@@ -234,7 +247,7 @@ public class YouTubeService {
     try {
       YouTube.Videos.List videoRequest = youtube
         .videos()
-        .list(Collections.singletonList("snippet"));
+        .list(java.util.Arrays.asList("snippet", "status", "contentDetails"));
       videoRequest.setKey(activeKey);
       videoRequest.setId(Collections.singletonList(videoId));
       VideoListResponse response = videoRequest.execute();
@@ -268,6 +281,35 @@ public class YouTubeService {
         throw e;
       }
     }
+  }
+
+  public boolean isVideoAvailable(String videoId) throws IOException {
+    if (videoId == null || videoId.trim().isEmpty()) {
+      return false;
+    }
+
+    VideoListResponse response = getVideoDetails(videoId);
+    if (response.getItems() == null || response.getItems().isEmpty()) {
+      log.info("YOUTUBE_AVAILABILITY action=CHECK result=NOT_FOUND videoId={}", videoId);
+      return false;
+    }
+
+    com.google.api.services.youtube.model.Video video = response.getItems().get(0);
+    if (video.getStatus() == null) {
+      log.warn("YOUTUBE_AVAILABILITY action=CHECK result=UNKNOWN_STATUS videoId={}", videoId);
+      return false;
+    }
+
+    String privacyStatus = video.getStatus().getPrivacyStatus();
+    Boolean embeddable = video.getStatus().getEmbeddable();
+
+    boolean available = "public".equalsIgnoreCase(privacyStatus)
+      && Boolean.TRUE.equals(embeddable);
+
+    log.info("YOUTUBE_AVAILABILITY action=CHECK result={} videoId={} privacyStatus={} embeddable={}",
+      available ? "AVAILABLE" : "UNAVAILABLE", videoId, privacyStatus, embeddable);
+
+    return available;
   }
 
   public long getCurrentQuotaUsage() {
@@ -484,5 +526,81 @@ public class YouTubeService {
       response.getEtag(),
       Instant.now().plus(SEARCH_CACHE_TTL)
     ));
+  }
+
+  public List<SearchResult> filterAvailableSearchResults(List<SearchResult> searchResults) throws IOException {
+    if (searchResults == null || searchResults.isEmpty()) {
+      return List.of();
+    }
+
+    List<String> videoIds = searchResults.stream()
+      .filter(result -> result.getId() != null && result.getId().getVideoId() != null)
+      .map(result -> result.getId().getVideoId())
+      .distinct()
+      .limit(30)
+      .toList();
+
+    if (videoIds.isEmpty()) {
+      return List.of();
+    }
+
+    YouTube.Videos.List videoRequest = youtube
+      .videos()
+      .list(java.util.Arrays.asList("snippet", "status", "contentDetails"));
+    videoRequest.setKey(apiKeys.get(currentKeyIndex.get()));
+    videoRequest.setId(videoIds);
+
+    VideoListResponse details = videoRequest.execute();
+    quotaUsedToday.addAndGet(videoIds.size() == 1 ? 1 : 1);
+
+    java.util.Set<String> availableIds;
+    if (details.getItems() != null) {
+      availableIds = details.getItems().stream()
+        .filter(video -> video.getStatus() != null)
+        .filter(video -> "public".equalsIgnoreCase(video.getStatus().getPrivacyStatus()))
+        .filter(video -> Boolean.TRUE.equals(video.getStatus().getEmbeddable()))
+        .map(com.google.api.services.youtube.model.Video::getId)
+        .filter(java.util.Objects::nonNull)
+        .collect(java.util.stream.Collectors.toSet());
+    } else {
+      availableIds = java.util.Collections.emptySet();
+    }
+
+    List<SearchResult> filtered = searchResults.stream()
+      .filter(result -> result.getId() != null)
+      .filter(result -> availableIds.contains(result.getId().getVideoId()))
+      .toList();
+
+    log.info("YOUTUBE_AVAILABILITY action=BATCH_FILTER originalCount={} availableCount={} unavailableCount={}",
+      searchResults.size(), filtered.size(), searchResults.size() - filtered.size());
+
+    java.util.Set<String> returnedIds = details.getItems() == null
+      ? java.util.Set.of()
+      : details.getItems().stream()
+          .map(com.google.api.services.youtube.model.Video::getId)
+          .filter(java.util.Objects::nonNull)
+          .collect(java.util.stream.Collectors.toSet());
+
+    for (String videoId : videoIds) {
+      if (!returnedIds.contains(videoId) || !availableIds.contains(videoId)) {
+        try {
+          java.util.List<com.mariamole.demo.model.HistoricoMusica> registros =
+            historicoMusicaRepository.findByVideoId(videoId);
+          for (com.mariamole.demo.model.HistoricoMusica registro : registros) {
+            registro.setDisponivel(false);
+            registro.setHorarioUltimaValidacao(java.time.LocalDateTime.now());
+            registro.setMotivoCancelamento("Vídeo indisponível ou removido do YouTube");
+          }
+          if (!registros.isEmpty()) {
+            historicoMusicaRepository.saveAll(registros);
+          }
+        } catch (Exception e) {
+          log.error("YOUTUBE_AVAILABILITY action=MARK_UNAVAILABLE result=HISTORY_ERROR videoId={} error={}",
+            videoId, e.getMessage(), e);
+        }
+      }
+    }
+
+    return filtered;
   }
 }

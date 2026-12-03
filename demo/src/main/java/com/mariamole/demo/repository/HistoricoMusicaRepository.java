@@ -14,8 +14,10 @@ public interface HistoricoMusicaRepository extends JpaRepository<HistoricoMusica
 
     List<HistoricoMusica> findByHorarioCadastroBetweenOrderByHorarioCadastroDesc(LocalDateTime start, LocalDateTime end);
 
-Optional<HistoricoMusica> findFirstByVideoIdAndTelefoneUsuarioAndHorarioExibicaoIsNullOrderByHorarioCadastroDesc(String videoId, String telefoneUsuario);
+    Optional<HistoricoMusica> findFirstByVideoIdAndTelefoneUsuarioAndHorarioExibicaoIsNullOrderByHorarioCadastroDesc(String videoId, String telefoneUsuario);
     void deleteByHorarioCadastroBefore(LocalDateTime cutoffDate);
 
     List<HistoricoMusica> findAllByOrderByHorarioCadastroDesc();
+
+    List<HistoricoMusica> findByVideoId(String videoId);
 }

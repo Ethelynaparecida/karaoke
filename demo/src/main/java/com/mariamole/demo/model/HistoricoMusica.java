@@ -28,6 +28,9 @@ public class HistoricoMusica {
     private LocalDateTime horarioCadastro; 
     private LocalDateTime horarioExibicao; 
 
+    private boolean disponivel = true;
+    private LocalDateTime horarioUltimaValidacao;
+
     public HistoricoMusica(String nomeUsuario, String telefoneUsuario, String videoId, String titulo, LocalDateTime horarioCadastro) {
         this(nomeUsuario, telefoneUsuario, videoId, titulo, null, horarioCadastro);
     }

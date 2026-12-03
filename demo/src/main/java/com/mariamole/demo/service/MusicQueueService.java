@@ -366,6 +366,7 @@ public class MusicQueueService {
     List<HistoricoMusica> historico = historicoRepository.findByHorarioCadastroBetweenOrderByHorarioCadastroDesc(inicio, agora);
 
     Map<String, Long> contagemPorTitulo = historico.stream()
+      .filter(HistoricoMusica::isDisponivel)
       .filter(item -> item.getTitulo() != null && !item.getTitulo().isBlank())
       .collect(Collectors.groupingBy(HistoricoMusica::getTitulo, Collectors.counting()));
 
@@ -402,6 +403,7 @@ public class MusicQueueService {
 
     historico.stream()
       .filter(item -> item.getTitulo() != null && !item.getTitulo().isBlank())
+      .filter(item -> item.isDisponivel())
       .forEach(item -> {
         String titulo = item.getTitulo();
         int score = calcularScoreTitulo(titulo, termoBusca);
@@ -588,5 +590,39 @@ public class MusicQueueService {
       this.mensagem = mensagem;
       this.dataReferencia = dataReferencia;
     }
+  }
+
+  public synchronized boolean marcarVideoIndisponivel(String videoId) {
+    if (videoId == null || videoId.isBlank()) {
+      return false;
+    }
+
+    boolean removidoDaFila = songQueue.removeIf(musica ->
+      videoId.equals(musica.getVideoId()) && !musica.isJaTocou()
+    );
+
+    int registrosMarcados = 0;
+    try {
+      List<HistoricoMusica> registros = historicoRepository.findByVideoId(videoId);
+      for (HistoricoMusica registro : registros) {
+        registro.setDisponivel(false);
+        registro.setHorarioUltimaValidacao(LocalDateTime.now());
+        registro.setMotivoCancelamento("Vídeo indisponível ou removido do YouTube");
+        registrosMarcados++;
+      }
+      if (!registros.isEmpty()) {
+        historicoRepository.saveAll(registros);
+      }
+    } catch (Exception e) {
+      log.error("YOUTUBE_AVAILABILITY action=MARK_UNAVAILABLE result=HISTORY_ERROR videoId={} error={}",
+        videoId, e.getMessage(), e);
+    }
+
+    persistirFila();
+
+    log.warn("YOUTUBE_AVAILABILITY action=MARK_UNAVAILABLE result=SUCCESS videoId={} removedFromQueue={} historyRecords={}",
+      videoId, removidoDaFila, registrosMarcados);
+
+    return removidoDaFila || registrosMarcados > 0;
   }
 }
