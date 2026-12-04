@@ -184,4 +184,17 @@ class MusicQueueServiceTest {
         assertEquals("Música restaurada", restaurado.getSnapshotDaFila().get(0).getTitulo());
         assertEquals(0, restaurado.getPosicaoPorTelefone("333"));
     }
+
+    @Test
+    void deveRemoverMusicaQuePermaneceuMaisDe24HorasNaFila() {
+        service.addSong("111", "v1", "Música antiga", "Ana", "127.0.0.1");
+
+        var musicas = service.getSnapshotDaFila();
+        musicas.get(0).setHorarioEntrada(LocalDateTime.now().minusHours(25));
+
+        service.removerMusicasExpiradas();
+
+        assertEquals(0, service.getQueueSize());
+        assertEquals(-1, service.getPosicaoPorTelefone("111"));
+    }
 }

@@ -1,5 +1,6 @@
 package com.mariamole.demo.model;
 
+import java.time.LocalDateTime;
 
 public class MusicaFila {
     
@@ -9,6 +10,7 @@ public class MusicaFila {
     private String nomeUsuario; 
     private String telefoneusuario; 
     private boolean jaTocou;
+    private LocalDateTime horarioEntrada;
 
     public MusicaFila(String videoId, String titulo, String nomeUsuario, String telefoneusuario) {
         this(videoId, titulo, null, nomeUsuario, telefoneusuario);
@@ -21,6 +23,7 @@ public class MusicaFila {
         this.nomeUsuario = nomeUsuario;
         this.telefoneusuario = telefoneusuario;
         this.jaTocou = false;
+        this.horarioEntrada = LocalDateTime.now();
     }
 
     public String getTelefoneUsuario() {
@@ -53,5 +56,13 @@ public class MusicaFila {
 
     public void setJaTocou(boolean jaTocou) {
         this.jaTocou = jaTocou;
+    }
+
+    public LocalDateTime getHorarioEntrada() {
+        return horarioEntrada;
+    }
+
+    public void setHorarioEntrada(LocalDateTime horarioEntrada) {
+        this.horarioEntrada = horarioEntrada;
     }
 }

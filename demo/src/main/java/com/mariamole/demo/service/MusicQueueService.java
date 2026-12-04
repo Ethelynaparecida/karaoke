@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -67,6 +68,9 @@ public class MusicQueueService {
         fila.getTelefoneUsuario()
       );
       musicaFila.setJaTocou(fila.isJaTocou());
+      if (fila.getHorarioEntrada() != null) {
+        musicaFila.setHorarioEntrada(fila.getHorarioEntrada());
+      }
       songQueue.add(musicaFila);
     }
     log.info("Fila de músicas carregada da base de dados. Total de músicas na fila: {}", songQueue.size());
@@ -569,7 +573,7 @@ public class MusicQueueService {
           musica.getTitulo(),
           musica.getThumbnailUrl(),
           false,
-          LocalDateTime.now()
+          musica.getHorarioEntrada() != null ? musica.getHorarioEntrada() : LocalDateTime.now()
         );
         filaMusicaRepository.save(fila);
       }
@@ -624,5 +628,44 @@ public class MusicQueueService {
       videoId, removidoDaFila, registrosMarcados);
 
     return removidoDaFila || registrosMarcados > 0;
+  }
+
+  @Scheduled(fixedDelay = 3600000)
+  public synchronized void removerMusicasExpiradas() {
+    LocalDateTime limite = LocalDateTime.now().minusHours(24);
+
+    List<MusicaFila> expiradas = songQueue.stream()
+      .filter(musica -> !musica.isJaTocou())
+      .filter(musica -> musica.getHorarioEntrada() != null)
+      .filter(musica -> musica.getHorarioEntrada().isBefore(limite))
+      .toList();
+
+    if (expiradas.isEmpty()) {
+      return;
+    }
+
+    for (MusicaFila musica : expiradas) {
+      songQueue.remove(musica);
+
+      try {
+        Optional<HistoricoMusica> historico = historicoRepository
+          .findFirstByVideoIdAndTelefoneUsuarioAndHorarioExibicaoIsNullOrderByHorarioCadastroDesc(
+            musica.getVideoId(), musica.getTelefoneUsuario()
+          );
+
+        if (historico.isPresent()) {
+          historico.get().setMotivoCancelamento("Removida automaticamente por permanecer mais de 24 horas na fila");
+          historicoRepository.save(historico.get());
+        }
+      } catch (Exception e) {
+        log.error("QUEUE_ACTION action=EXPIRE result=HISTORY_ERROR videoId={} userId={} error={}",
+          musica.getVideoId(), maskUserId(musica.getTelefoneUsuario()), e.getMessage(), e);
+      }
+
+      log.info("QUEUE_ACTION action=EXPIRE result=SUCCESS userId={} videoId={} title={} hoursInQueue=>24",
+        maskUserId(musica.getTelefoneUsuario()), musica.getVideoId(), musica.getTitulo());
+    }
+
+    persistirFila();
   }
 }
