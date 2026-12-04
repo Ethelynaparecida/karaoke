@@ -51,6 +51,25 @@ public class SearchController {
             return ResponseEntity.badRequest().build();
         }
 
-        return ResponseEntity.ok(musicQueueService.sugerirMusicasPorTexto(query));
+        List<Map<String, Object>> suggestions = musicQueueService.sugerirMusicasPorTexto(query);
+
+        List<String> videoIds = suggestions.stream()
+            .map(item -> item.get("videoId") == null ? null : item.get("videoId").toString())
+            .filter(id -> id != null && !id.isBlank())
+            .toList();
+
+        try {
+            java.util.Set<String> availableIds = youTubeService.getAvailableVideoIds(videoIds);
+
+            return ResponseEntity.ok(suggestions.stream()
+                .filter(item -> {
+                    Object videoId = item.get("videoId");
+                    return videoId != null && availableIds.contains(videoId.toString());
+                })
+                .toList());
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body(List.of());
+        }
     }
 }

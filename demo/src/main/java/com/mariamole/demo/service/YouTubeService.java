@@ -49,7 +49,7 @@ public class YouTubeService {
   private final AtomicInteger currentKeyIndex = new AtomicInteger(0);
   private final AtomicLong quotaUsedToday = new AtomicLong(0);
 
-  private static final Duration SEARCH_CACHE_TTL = Duration.ofHours(6);
+  private static final Duration SEARCH_CACHE_TTL = Duration.ofMinutes(5);
   private static final int SEARCH_CACHE_MAX_ENTRIES = 300;
 
   private final Map<String, CachedSearch> searchCache = new LinkedHashMap<>(SEARCH_CACHE_MAX_ENTRIES, 0.75f, true);
@@ -602,5 +602,42 @@ public class YouTubeService {
     }
 
     return filtered;
+  }
+
+  public java.util.Set<String> getAvailableVideoIds(List<String> videoIds) throws IOException {
+    if (videoIds == null || videoIds.isEmpty()) {
+      return java.util.Set.of();
+    }
+
+    List<String> uniqueIds = videoIds.stream()
+      .filter(id -> id != null && !id.isBlank())
+      .distinct()
+      .limit(50)
+      .toList();
+
+    if (uniqueIds.isEmpty()) {
+      return java.util.Set.of();
+    }
+
+    YouTube.Videos.List videoRequest = youtube
+      .videos()
+      .list(java.util.Arrays.asList("snippet", "status", "contentDetails"));
+    videoRequest.setKey(apiKeys.get(currentKeyIndex.get()));
+    videoRequest.setId(uniqueIds);
+
+    VideoListResponse details = videoRequest.execute();
+    quotaUsedToday.addAndGet(1);
+
+    if (details.getItems() == null) {
+      return java.util.Set.of();
+    }
+
+    return details.getItems().stream()
+      .filter(video -> video.getStatus() != null)
+      .filter(video -> "public".equalsIgnoreCase(video.getStatus().getPrivacyStatus()))
+      .filter(video -> Boolean.TRUE.equals(video.getStatus().getEmbeddable()))
+      .map(com.google.api.services.youtube.model.Video::getId)
+      .filter(java.util.Objects::nonNull)
+      .collect(java.util.stream.Collectors.toSet());
   }
 }
