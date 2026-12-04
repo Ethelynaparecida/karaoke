@@ -73,7 +73,32 @@ public class AdminController {
         LocalDateTime inicio = fim.minusDays(15);
         List<HistoricoMusica> log = historicoRepository.findByHorarioCadastroBetweenOrderByHorarioCadastroDesc(inicio, fim);
 
-        return ResponseEntity.ok(log);
+        java.util.Set<String> chavesFilaAtiva = musicQueueService.getSnapshotDaFila().stream()
+            .filter(musica -> !musica.isJaTocou())
+            .map(musica -> musica.getTelefoneUsuario() + "|" + musica.getVideoId())
+            .collect(java.util.stream.Collectors.toSet());
+
+        List<HistoricoMusica> filtrado = log.stream()
+            .filter(item -> {
+                if (item.getMotivoCancelamento() != null || item.getHorarioExibicao() != null) {
+                    return true;
+                }
+
+                String chave = item.getTelefoneUsuario() + "|" + item.getVideoId();
+                if (!chavesFilaAtiva.contains(chave)) {
+                    return false;
+                }
+
+                if (item.getHorarioCadastro() != null
+                    && item.getHorarioCadastro().isBefore(fim.minusHours(24))) {
+                    return false;
+                }
+
+                return true;
+            })
+            .toList();
+
+        return ResponseEntity.ok(filtrado);
     }
 
     @PostMapping("/player/skip")
